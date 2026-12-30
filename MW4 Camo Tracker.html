@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MW4 Camo Tracker</title>
+<meta name="claude:search" content="An unofficial camo grind tracker for Call of Duty: Modern Warfare 4. Tick off camos on each weapon, count challenge progress, follow mastery camos and add your own challenges. Dark layout with progress bars.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#111410;--card:#1b201a;--line:#323a2f;--text:#e9ecdf;--mute:#99a28d;--accent:#e8a530;--done:#8fc55a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:20px 14px 60px}
+h1{margin:0;font-size:26px;text-transform:uppercase;letter-spacing:.04em}
+h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;color:var(--accent)}
+button,input,select,textarea{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 11px}
+button{cursor:pointer}button[aria-pressed=true]{background:var(--accent);color:#14120a;border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mute{color:var(--mute);font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:8px}
+.card button,.card input{background:var(--bg)}
+.card button[aria-pressed=true]{background:var(--done);border-color:var(--done)}
+.bar{height:7px;background:var(--bg);border-radius:4px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--done)}
+summary{cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.task{border-top:1px solid var(--line);padding:9px 0}
+.chips button{padding:5px 9px;font-size:13px}
+input[type=number]{width:92px}
+textarea{width:100%;min-height:70px}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+.heat{display:grid;grid-template-rows:repeat(7,11px);grid-auto-flow:column;grid-auto-columns:11px;gap:3px;overflow-x:auto;padding:4px 0}
+.heat i,.key{width:11px;height:11px;border-radius:2px;background:#2a3128}
+.l1{background:#0e4429!important}.l2{background:#006d32!important}.l3{background:#26a641!important}.l4{background:#39d353!important}
+.key{display:inline-block}
+</style>
+</head>
+<body>
+<main>
+<h1>MW4 Camo Tracker</h1>
+<div class="mute">Unofficial fan tool · challenge data from community guides, Dec 2026. Check in-game if a number looks off.</div>
+<div class="mute" id="status" role="status">Loading your save…</div>
+<div class="card" id="overall"></div>
+<div class="card"><b>Grind activity</b> <span class="mute" id="streak"></span>
+<div class="heat" id="heat"></div>
+<div class="mute" id="day">Tap a square to see that day.</div>
+<div class="mute">Less <i class="key"></i> <i class="key l1"></i> <i class="key l2"></i> <i class="key l3"></i> <i class="key l4"></i> More</div></div>
+<div class="row" id="tabs"></div>
+<div class="row" style="margin-top:8px">
+  <label>Mode <select id="mode"><option value="0">Multiplayer</option><option value="1">DMZ</option><option value="2">Warzone</option></select></label>
+  <input id="search" type="search" placeholder="Search weapons" aria-label="Search weapons">
+  <label><input type="checkbox" id="hide"> Hide Platinum+HB done</label>
+</div>
+<fieldset id="view" disabled></fieldset>
+</main>
+<script>
+const CLASSES={
+"Assault Rifles":["Han 86","M4","Hyeon Burst","Patriot XMR","Kastov 762","Oden","Axion","Cronen Squall","Cronen Osprey"],
+"SMGs":["ISO Nightshade","VEL 46","Wz.55 Striga","PPSh-41","X-58 Nyx","CSG-35"],
+"Shotguns":["Rezi 12","Warlord","JAK 12"],
+"LMGs":["FiNN LMG","Type 73","APOC-338"],
+"Marksman Rifles":["MAR-9","Oris 8.6","Mosin-Nagant"],
+"Sniper Rifles":["KG-7 Vulcan","Astaroth .57","Signal 50"],
+"Pistols":["Sang 9mm","Krait P68",".50 GS","Mojave .357"],
+"Launchers":["PILA","RPG-8","JOKR","PM-40 Anvil"],
+"Melee":["FSS Carbon Edge 1095","ZLR Talonhawk"]};
+// per class: [label, [MP, DMZ, WZ targets]] for Platinum then Harmonic Break
+const C={
+"Assault Rifles":[["Headshots",[50,100,25]],["Double kills",[25,50,15]]],
+"SMGs":[["Kills from behind",[25,75,15]],["Hipfire kills",[50,100,25]]],
+"Shotguns":[["Hipfire kills",[50,125,25]],["Kills without reloading (times)",[25,50,15]]],
+"LMGs":[["3 kills without dying / damage (times)",[15,50,10]],["2 kills without releasing trigger (times)",[25,75,15]]],
+"Marksman Rifles":[["Kills while prone",[75,150,35]],["One-shot kills (WZ: kills without damage)",[75,150,45]]],
+"Sniper Rifles":[["Kills while prone",[75,150,35]],["One-shot kills",[75,150,35]]],
+"Pistols":[["Kills from behind",[20,75,10]],["Hipfire kills",[40,100,20]]],
+"Launchers":[["2 kills without taking damage (times)",[15,50,8]],["Player kill challenge (verify in-game)",[7,15,5]]],
+"Melee":[["3 kills without dying / damage (times)",[15,50,10]],["Kills from behind",[25,75,15]]]};
+const MASTERY=[
+["Multiplayer",[["mer","Mercurial Drift","10 kills in a match",250],["pol","Polyatomic Reforged","3 kills without taking damage",300],["ori","Orion Reforged","5 kills without dying",500]]],
+["DMZ",[["chi","Chiral","Tier 3+ enemy kills",2500],["rip","Ripple Tide","Exfil with 2 LT dog tags in one deployment",50],["hel","Helio","Legendary weapon kills on a max-level Operator",25000]]],
+["Warzone",[["par","Parallax","5+ kills in a match",300],["dam","Damascus Reforged","2 kills without plating",200],["emp","Empyros","Top 5 with 6+ kills",75]]]];
+
+let data={},tab="Weapons",db=null,uid=null,localOnly=true,open={};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const num=v=>Math.max(0,Math.floor(Number(v)||0));
+const slug=s=>"w_"+s.toLowerCase().replace(/[^a-z0-9]+/g,"-");
+const get=k=>data[k]||{};
+const ALL=Object.entries(CLASSES).flatMap(([c,ws])=>ws.map(w=>[c,w,slug(w)]));
+const count=f=>ALL.filter(([,,k])=>f(get(k))).length;
+const bar=(a,b)=>`<div class="bar"><i style="width:${Math.min(100,a/b*100)}%"></i></div>`;
+const chip=(k,f,on,label)=>`<button data-k="${k}" data-f="${f}" aria-pressed="${!!on}">${label}</button>`;
+
+function counter(k,f,val,target){
+  return `${bar(val,target)}<div class="row chips"><input type="number" min="0" data-k="${k}" data-n="${f}" value="${val}" aria-label="Progress"> / ${target}
+  <button data-k="${k}" data-add="${f}" data-by="1">+1</button><button data-k="${k}" data-add="${f}" data-by="10">+10</button>${val>=target?' <b style="color:var(--done)">Complete</b>':""}</div>`;
+}
+function next(d,cls,m){
+  const mil=d.mil||[],sp=d.sp||[];
+  for(let i=0;i<8;i++)if(!mil[i])return "Next: Military "+(i+1);
+  for(let i=0;i<3;i++)if(!sp[i])return "Next: Special "+(i+1);
+  if(!d.gold)return "Next: Gold, "+["15 player kills in one match",(cls=="Launchers"?50:100)+" enemy kills in one match","8 player kills in one match"][m];
+  for(let i=0;i<2;i++)if(!hit(d,cls,i)){const [label,n]=C[cls][i];return "Next: "+["Platinum","Harmonic Break"][i]+", "+label+" "+num(d["c"+i+"_"+m])+" / "+n[m]}
+  return "All camos done";
+}
+function weapon([cls,name,k]){
+  const d=get(k),m=+$("mode").value;
+  const mil=d.mil||[],sp=d.sp||[];
+  const done=mil.filter(Boolean).length+sp.filter(Boolean).length+!!d.gold+!!hit(d,cls,0)+!!hit(d,cls,1);
+  let h=`<details class="card" data-w="${k}" ${open[k]?"open":""}><summary><span style="flex:1">${esc(name)}</span><span class="mute">${done} / 14</span>${chip(k,"pin",d.pin,d.pin?"Pinned":"Pin")}</summary><div class="mute">${next(d,cls,m)}</div>${bar(done,14)}`;
+  h+=`<div class="task">Military <div class="row chips">${[0,1,2,3,4,5,6,7].map(i=>chip(k,"mil."+i,mil[i],i+1)).join("")}${chip(k,"milall",false,"All 8")}</div></div>`;
+  h+=`<div class="task">Special <div class="row chips">${[0,1,2].map(i=>chip(k,"sp."+i,sp[i],"Special "+(i+1))).join("")}</div></div>`;
+  h+=`<div class="task">Gold: ${["15 player kills in one match",(cls=="Launchers"?50:100)+" enemy kills in one match","8 player kills in one match"][m]} <div class="row chips">${chip(k,"gold",d.gold,"Gold done")}</div></div>`;
+  ["Platinum","Harmonic Break"].forEach((t,i)=>{
+    const [label,n]=C[cls][i];
+    h+=`<div class="task">${t}: ${label}${counter(k,"c"+i+"_"+m,num(d["c"+i+"_"+m]),n[m])}<div class="row chips">${chip(k,i?"hb":"plat",hit(d,cls,i),t+" done")}</div></div>`;
+  });
+  h+=`<div class="task"><button data-clear="${k}">Deselect all</button></div>`;
+  return h+`<div class="task"><label>Notes (special camo challenges, weapon level)<textarea data-k="${k}" data-t="note">${esc(d.note||"")}</textarea></label></div></details>`;
+}
+// Platinum/HB count as done if ticked, or if any mode's counter reached its target
+function hit(d,cls,i){return d[i?"hb":"plat"]||C[cls][i][1].some((t,m)=>num(d["c"+i+"_"+m])>=t)}
+
+function render(){
+  heat();
+  const gold=count(d=>d.gold),pl=ALL.filter(([c,,k])=>hit(get(k),c,0)).length,hb=ALL.filter(([c,,k])=>hit(get(k),c,1)).length;
+  $("overall").innerHTML=[["Gold",gold,ALL.length],["Platinum",pl,ALL.length],["Harmonic Break (33 unlocks Divergence)",hb,33]].map(([l,a,b])=>`<div>${l}: <b>${a} / ${b}</b>${bar(a,b)}</div>`).join("")+(hb>=33?"<b style='color:var(--done)'>Divergence unlocked. Mastery camos are open.</b>":"");
+  $("tabs").innerHTML=["Weapons","Mastery","My challenges","Backup"].map(t=>`<button data-tab="${t}" aria-pressed="${t==tab}">${t}</button>`).join("");
+  let h="";
+  if(tab=="Weapons"){
+    const q=$("search").value.toLowerCase();
+    const pins=ALL.filter(([,w,k])=>get(k).pin&&w.toLowerCase().includes(q));
+    if(pins.length)h+="<h2>Now grinding</h2>"+pins.map(weapon).join("");
+    for(const [cls,ws] of Object.entries(CLASSES)){
+      const list=ws.map(w=>[cls,w,slug(w)]).filter(([,w,k])=>!get(k).pin&&w.toLowerCase().includes(q)&&!($("hide").checked&&hit(get(k),cls,0)&&hit(get(k),cls,1)));
+      if(list.length)h+=`<h2>${cls} · Gold ${ws.filter(w=>get(slug(w)).gold).length}/${ws.length}</h2>`+list.map(weapon).join("");
+    }
+    h=h||"<p>No weapons match.</p>";
+  }else if(tab=="Mastery"){
+    for(const [mode,list] of MASTERY)h+=`<h2>${mode} (in order)</h2>`+list.map(([id,n,desc,t])=>`<div class="card"><b>${n}</b><div class="mute">${desc} · ${t.toLocaleString()}</div>${counter("mastery",id,num(get("mastery")[id]),t)}</div>`).join("");
+  }else if(tab=="My challenges"){
+    h=`<h2>Add a challenge</h2><form id="add" class="row"><input id="cn" required maxlength="100" placeholder="e.g. Weekly: 50 headshots"><input id="ct" type="number" min="1" required placeholder="Target"><button>Add</button></form>`;
+    h+=Object.keys(data).filter(k=>k.startsWith("x_")&&!get(k).gone).sort().map(k=>`<div class="card"><b>${esc(get(k).name)}</b>${counter(k,"v",num(get(k).v),num(get(k).target)||1)}<button data-del="${k}">Remove</button></div>`).join("")||"";
+  }else{
+    h=`<h2>Backup</h2><div class="card"><p>Copy this text to keep a backup. To restore, paste a backup over it and press Restore.</p><textarea id="bk" style="min-height:200px">${esc(JSON.stringify(data))}</textarea><div class="row"><button id="copy">Copy</button><button id="restore">Restore</button><span id="msg" class="mute"></span></div></div>`;
+  }
+  $("view").innerHTML=h;
+}
+
+const timers={};
+function save(k){
+  try{localStorage.setItem("mw4camo",JSON.stringify(data))}catch(e){}
+  if(localOnly)return;
+  clearTimeout(timers[k]);$("status").textContent="Saving…";
+  timers[k]=setTimeout(()=>write(k),500);
+}
+const chain={};
+function write(k){
+  delete timers[k];
+  chain[k]=(chain[k]||Promise.resolve()).then(()=>db.collection("data/users/"+uid).doc(k).set(data[k]))
+    .then(()=>$("status").textContent="Saved to your account")
+    .catch(()=>$("status").textContent="Couldn't save to your account. Kept in this browser; use Backup.");
+}
+// progress points in one record: ticked camos plus counter values
+function score(d){return Object.entries(d).reduce((n,[f,v])=>f=="target"||f=="gone"||f=="note"||f=="name"||f=="pin"?n:n+(Array.isArray(v)?v.filter(Boolean).length:Number(v)||0),0)}
+const dayKey=t=>t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");
+function log(step){
+  const days={...get("log").days},k=dayKey(new Date());
+  days[k]=Math.max(0,num(days[k])+step);
+  data.log={days};save("log");
+}
+function change(k,fn){
+  const d=JSON.parse(JSON.stringify(get(k))),before=score(d);
+  fn(d);data[k]=d;save(k);
+  const step=Math.sign(score(d)-before);if(step)log(step);
+  render();
+}
+let heatShown=false;
+function heat(){
+  const days=get("log").days||{},today=new Date();
+  today.setHours(12,0,0,0);
+  const t=new Date(today);t.setDate(t.getDate()-52*7-t.getDay());
+  let h="";
+  for(;t<=today;t.setDate(t.getDate()+1)){
+    const n=num(days[dayKey(t)]),l=!n?0:n<3?1:n<8?2:n<15?3:4;
+    const tip=t.toDateString()+": "+n+" update"+(n==1?"":"s");
+    h+=`<i class="l${l}" title="${tip}"></i>`;
+  }
+  const el=$("heat");el.innerHTML=h;
+  if(!heatShown){el.scrollLeft=el.scrollWidth;heatShown=!$("view").disabled}
+  const s=new Date(today);let run=0;
+  if(!num(days[dayKey(s)]))s.setDate(s.getDate()-1);
+  while(num(days[dayKey(s)])){run++;s.setDate(s.getDate()-1)}
+  $("streak").textContent="Current streak: "+run+" day"+(run==1?"":"s");
+}
+
+document.addEventListener("click",e=>{
+  if(e.target.parentNode&&e.target.parentNode.id=="heat"){$("day").textContent=e.target.title;return}
+  const b=e.target.closest("button");if(!b)return;
+  const {k,f,add,by,tab:t,del}=b.dataset;
+  if(t){tab=t;render()}
+  else if(b.dataset.clear){
+    // second tap within 3 seconds confirms
+    if(!b.dataset.armed){b.dataset.armed=1;b.textContent="Tap again to clear this weapon";setTimeout(()=>{delete b.dataset.armed;b.textContent="Deselect all"},3000)}
+    else change(b.dataset.clear,d=>{for(const x in d)if(x!="note"&&x!="pin")delete d[x]});
+  }
+  else if(add)change(k,d=>d[add]=num(d[add])+ +by);
+  else if(del)change(del,d=>d.gone=true);
+  else if(f){
+    const [a,i]=f.split("."),on=b.getAttribute("aria-pressed")=="true";
+    change(k,d=>{
+      if(a=="milall")d.mil=Array(8).fill(true);
+      else if(i!==undefined){d[a]=[...(d[a]||[])];for(let j=0;j<+i;j++)d[a][j]=!!d[a][j];d[a][+i]=!on;if(!on)d[a].fill(true,0,+i)}
+      else{d[a]=!on;
+        if(!on&&(a=="gold"||a=="plat"||a=="hb")){d.mil=Array(8).fill(true);d.sp=Array(3).fill(true);if(a!="gold")d.gold=true;if(a=="hb")d.plat=true}
+        if(on&&(a=="plat"||a=="hb")){const n=a=="hb"?1:0;[0,1,2].forEach(m=>delete d["c"+n+"_"+m])}}
+    });
+  }else if(b.id=="copy")navigator.clipboard.writeText($("bk").value).then(()=>$("msg").textContent="Copied",()=>$("msg").textContent="Select the text and copy it");
+  else if(b.id=="restore"){
+    try{
+      const o=JSON.parse($("bk").value);
+      const ok=Object.entries(o).filter(([k,v])=>/^(w_[a-z0-9-]+|mastery|log|x_\d+)$/.test(k)&&v&&typeof v=="object");
+      if(!ok.length)throw 0;
+      ok.forEach(([k,v])=>{data[k]=v;save(k)});render();$("msg").textContent="Restored";
+    }catch(err){$("msg").textContent="That doesn't look like a backup."}
+  }
+});
+document.addEventListener("change",e=>{
+  const {k,n,t}=e.target.dataset||{};
+  if(n)change(k,d=>d[n]=num(e.target.value));
+  else if(t){const d={...get(k),note:e.target.value.slice(0,1000)};data[k]=d;save(k)}
+  else if(e.target.id=="mode"||e.target.id=="hide")render();
+});
+$("search").addEventListener("input",render);
+document.addEventListener("toggle",e=>{if(e.target.dataset.w)open[e.target.dataset.w]=e.target.open},true);
+document.addEventListener("submit",e=>{
+  e.preventDefault();
+  const name=$("cn").value.trim(),target=num($("ct").value);
+  if(name&&target)change("x_"+Date.now(),d=>{d.name=name;d.target=target;d.v=0});
+});
+
+function ready(msg){$("view").disabled=false;$("status").textContent=msg;render()}
+function useLocal(msg){
+  localOnly=true;
+  try{data=JSON.parse(localStorage.getItem("mw4camo"))||{}}catch(e){}
+  ready(msg);
+}
+render();
+(async()=>{
+  const c=window.claude;
+  if(c&&c.use){
+    db=await c.use("db");const user=await c.use("user");
+    uid=user&&await user.id();
+  }
+  if(!db||!uid)return useLocal("Progress saves in this browser only");
+  const slow=setTimeout(()=>$("status").textContent="Still loading your save. Try reloading if this persists.",10000);
+  db.collection("data/users/"+uid).onSnapshot(s=>{
+    if(s.metadata&&s.metadata.fromCache)return;
+    clearTimeout(slow);
+    s.docs.forEach(doc=>{if(!timers[doc.id])data[doc.id]=JSON.parse(JSON.stringify(doc.data()))});
+    const first=localOnly;localOnly=false;
+    const a=document.activeElement;
+    if(first)ready("Saved to your account");
+    else if(!a||!a.matches("input,textarea"))render();
+  },()=>{clearTimeout(slow);useLocal("Couldn't load your account save. Changes stay in this browser.")});
+})().catch(()=>useLocal("Progress saves in this browser only"));
+</script>
+</body>
+</html>
